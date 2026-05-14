@@ -1,0 +1,17 @@
+{
+  "name": "edumanage",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently --kill-others --raw \"npm run dev --prefix web\" \"npm run dev --prefix apps/api\"",
+    "build": "npm run build --prefix web",
+    "start": "npm run start --prefix apps/api",
+    "lint": "concurrently --raw \"npm run lint --prefix web\" \"npm run lint --prefix apps/api\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "workspaces": [
+    "apps/*",
+    "web"
+  ]
+}
