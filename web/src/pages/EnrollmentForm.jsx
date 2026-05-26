@@ -8,16 +8,22 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
+import { useAuth } from '@/contexts/AuthContext';
+import TenantService from '@/services/security/tenantService.js';
 import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
 import { toast } from 'sonner';
 
 const EnrollmentForm = () => {
   const navigate = useNavigate();
+  const { currentUser } = useAuth();
   const [currentStep, setCurrentStep] = useState(1);
   const [grados, setGrados] = useState([]);
   const [secciones, setSecciones] = useState([]);
   const [planes, setPlanes] = useState([]);
   const [becas, setBecas] = useState([]);
+  const [branch, setBranch] = useState(null);
+  const [branchCode, setBranchCode] = useState('');
+  const [loadingCatalogs, setLoadingCatalogs] = useState(false);
   const [formData, setFormData] = useState({
     // Step 1: Student data
     studentNombre: '',
@@ -41,40 +47,55 @@ const EnrollmentForm = () => {
     becaId: ''
   });
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [gradosList, planesList, becasList] = await Promise.all([
-          pb.collection('grados').getFullList({ $autoCancel: false }),
-          pb.collection('planes_pago').getFullList({ $autoCancel: false }),
-          pb.collection('becas').getFullList({ $autoCancel: false })
-        ]);
-        setGrados(gradosList);
-        setPlanes(planesList);
-        setBecas(becasList);
-      } catch (error) {
-        console.error('Error al cargar datos:', error);
-      }
-    };
-    fetchData();
-  }, []);
+  const loadCatalogsForBranch = async () => {
+    if (!branchCode.trim()) {
+      toast.error('Ingresa el codigo de sucursal.');
+      return;
+    }
+
+    setLoadingCatalogs(true);
+    try {
+      const validation = await TenantService.validateBranch({ codigo: branchCode.trim() });
+      if (!validation.valid) throw new Error('La sucursal no existe o no esta activa.');
+
+      const [gradosList, planesList, becasList] = await Promise.all([
+        pb.collection('grados').getFullList({ filter: `sucursal_id="${validation.branch.id}"`, $autoCancel: false }),
+        pb.collection('planes_pago').getFullList({ filter: `sucursal_id="${validation.branch.id}"`, $autoCancel: false }),
+        pb.collection('becas').getFullList({ filter: `sucursal_id="${validation.branch.id}"`, $autoCancel: false })
+      ]);
+
+      setBranch(validation.branch);
+      setGrados(gradosList.filter((item) => item.estado === 'activo'));
+      setPlanes(planesList.filter((item) => item.estado === 'activo'));
+      setBecas(becasList.filter((item) => item.estado === 'activo'));
+      toast.success(`Sucursal validada: ${validation.branch.nombre}`);
+    } catch (error) {
+      setBranch(null);
+      setGrados([]);
+      setPlanes([]);
+      setBecas([]);
+      toast.error(error.message || 'No se pudo validar la sucursal');
+    } finally {
+      setLoadingCatalogs(false);
+    }
+  };
 
   useEffect(() => {
-    if (formData.gradoId) {
+    if (formData.gradoId && branch?.id) {
       const fetchSecciones = async () => {
         try {
           const seccionesList = await pb.collection('secciones').getFullList({
             filter: `grado_id="${formData.gradoId}"`,
             $autoCancel: false
           });
-          setSecciones(seccionesList);
+          setSecciones(seccionesList.filter((seccion) => seccion.sucursal_id === branch.id && seccion.estado === 'activo'));
         } catch (error) {
           console.error('Error al cargar secciones:', error);
         }
       };
       fetchSecciones();
     }
-  }, [formData.gradoId]);
+  }, [formData.gradoId, branch?.id]);
 
   const handleChange = (e) => {
     const { name, value, files } = e.target;
@@ -92,6 +113,10 @@ const EnrollmentForm = () => {
   };
 
   const nextStep = () => {
+    if (currentStep === 1 && !branch?.id) {
+      toast.error('Valida el codigo de sucursal antes de continuar.');
+      return;
+    }
     if (currentStep < 5) setCurrentStep(currentStep + 1);
   };
 
@@ -102,12 +127,24 @@ const EnrollmentForm = () => {
   const handleSubmit = async () => {
     try {
       // Create parent record
+      if (!branch?.id) {
+        throw new Error('Valida una sucursal antes de enviar la inscripcion.');
+      }
+
+      const selectedSection = secciones.find((seccion) => seccion.id === formData.seccionId);
+      const tenantData = {
+        organizacion_id: selectedSection?.organizacion_id || branch.organizacion_id,
+        sucursal_id: selectedSection?.sucursal_id || branch.id,
+      };
+
       const parentData = {
         nombre: formData.parentNombre,
         apellido: formData.parentApellido,
         email: formData.parentEmail,
         telefono: formData.parentTelefono,
-        cedula: formData.parentCedula
+        cedula: formData.parentCedula,
+        auth_user_id: currentUser?.id || undefined,
+        ...tenantData,
       };
       const parent = await pb.collection('padres').create(parentData, { $autoCancel: false });
 
@@ -117,7 +154,10 @@ const EnrollmentForm = () => {
         apellido: formData.studentApellido,
         fecha_nacimiento: formData.studentFechaNacimiento,
         genero: formData.studentGenero,
-        padre_id: parent.id
+        padre_id: parent.id,
+        email_padre: formData.parentEmail,
+        telefono_padre: formData.parentTelefono,
+        ...tenantData,
       };
       const student = await pb.collection('estudiantes').create(studentData, { $autoCancel: false });
 
@@ -127,7 +167,8 @@ const EnrollmentForm = () => {
         seccion_id: formData.seccionId,
         estado: 'pendiente',
         plan_pago_id: formData.planPagoId || undefined,
-        beca_id: formData.becaId || undefined
+        beca_id: formData.becaId === 'none' ? undefined : formData.becaId || undefined,
+        ...tenantData,
       };
       const enrollment = await pb.collection('inscripciones').create(enrollmentData, { $autoCancel: false });
 
@@ -212,6 +253,22 @@ const EnrollmentForm = () => {
                 <div className="space-y-4">
                   <h3 className="text-lg font-semibold">Información del Estudiante</h3>
                   <div className="grid md:grid-cols-2 gap-4">
+                    <div className="space-y-2 md:col-span-2">
+                      <Label htmlFor="branchCode">Codigo de sucursal</Label>
+                      <div className="flex gap-2">
+                        <Input
+                          id="branchCode"
+                          value={branchCode}
+                          onChange={(event) => setBranchCode(event.target.value)}
+                          placeholder="Ej. SEDE-001"
+                          className="text-foreground"
+                        />
+                        <Button type="button" onClick={loadCatalogsForBranch} disabled={loadingCatalogs}>
+                          {loadingCatalogs ? 'Validando...' : 'Validar'}
+                        </Button>
+                      </div>
+                      {branch && <p className="text-sm text-muted-foreground">Sucursal activa: {branch.nombre}</p>}
+                    </div>
                     <div className="space-y-2">
                       <Label htmlFor="studentNombre">Nombres</Label>
                       <Input
@@ -423,12 +480,12 @@ const EnrollmentForm = () => {
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="becaId">Beca (Opcional)</Label>
-                      <Select value={formData.becaId} onValueChange={(value) => handleSelectChange('becaId', value)}>
+                      <Select value={formData.becaId || 'none'} onValueChange={(value) => handleSelectChange('becaId', value)}>
                         <SelectTrigger id="becaId" className="text-foreground">
                           <SelectValue placeholder="Seleccione una beca" />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="">Ninguna</SelectItem>
+                          <SelectItem value="none">Ninguna</SelectItem>
                           {becas.map((beca) => (
                             <SelectItem key={beca.id} value={beca.id}>
                               {beca.nombre} - {beca.porcentaje_descuento}% de descuento

@@ -1,0 +1,11 @@
+{
+  "name": "api",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "node ../../tools/run-python.mjs ../../run.py",
+    "start": "node ../../tools/run-python.mjs ../../run.py",
+    "lint": "node ../../tools/run-python.mjs -m compileall -q ../../backend",
+    "setup": "node ../../tools/run-python.mjs -m pip install -r ../../backend/requirements.txt"
+  }
+}

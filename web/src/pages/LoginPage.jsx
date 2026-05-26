@@ -6,12 +6,13 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { GraduationCap, AlertCircle, BookOpen, Users } from 'lucide-react';
+import { GraduationCap, AlertCircle, BookOpen, Users, Chrome } from 'lucide-react';
 import { toast } from 'sonner';
+import RoleService from '@/services/security/roleService.js';
 
 const LoginPage = () => {
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { login, loginWithGoogle } = useAuth();
   const [formData, setFormData] = useState({ email: '', password: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -29,15 +30,23 @@ const LoginPage = () => {
     try {
       const result = await login(formData.email, formData.password);
       toast.success('Inicio de sesión exitoso');
-      
-      if (result.user.role === 'admin') navigate('/admin/dashboard');
-      else if (result.user.role === 'staff') navigate('/staff/dashboard');
-      else if (result.user.role === 'padres') navigate('/padres/dashboard');
-      else navigate('/');
+      navigate(RoleService.getHomeForRole(result.user.role));
     } catch (err) {
       setError(err.message || 'Correo electrónico o contraseña incorrectos');
       toast.error('Falló el inicio de sesión');
     } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      await loginWithGoogle();
+    } catch (err) {
+      setError(err.message || 'No se pudo iniciar con Google');
+      toast.error('Falló el inicio con Google');
       setLoading(false);
     }
   };
@@ -110,6 +119,17 @@ const LoginPage = () => {
                 disabled={loading}
               >
                 {loading ? 'Iniciando sesión...' : 'Iniciar Sesión'}
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full h-12 text-base"
+                disabled={loading}
+                onClick={handleGoogleLogin}
+              >
+                <Chrome className="w-5 h-5 mr-2" />
+                Continuar con Google
               </Button>
 
               <p className="text-center text-sm text-muted-foreground">

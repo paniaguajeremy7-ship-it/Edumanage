@@ -1,0 +1,1 @@
+"""EduManage backend package."""

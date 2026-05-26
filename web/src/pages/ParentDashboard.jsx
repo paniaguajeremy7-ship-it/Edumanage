@@ -7,11 +7,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Users, DollarSign, CreditCard, GraduationCap } from 'lucide-react';
+import { Award, Building2, Users, DollarSign, CreditCard, GraduationCap } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
 const ParentDashboard = () => {
   const { currentUser } = useAuth();
+  const [students, setStudents] = useState([]);
   const [enrollments, setEnrollments] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -23,11 +26,12 @@ const ParentDashboard = () => {
         if (parentRecords.length === 0) return setLoading(false);
 
         const students = await pb.collection('estudiantes').getFullList({ filter: `padre_id="${parentRecords[0].id}"`, $autoCancel: false });
+        setStudents(students);
         if (students.length === 0) return setLoading(false);
 
         const enrollmentsList = await pb.collection('inscripciones').getFullList({
           filter: students.map(s => `estudiante_id="${s.id}"`).join(' || '),
-          expand: 'estudiante_id,seccion_id,seccion_id.grado_id',
+          expand: 'detail',
           sort: '-fecha_inscripcion',
           $autoCancel: false
         });
@@ -36,7 +40,7 @@ const ParentDashboard = () => {
         if (enrollmentsList.length > 0) {
           const transactionsList = await pb.collection('transacciones').getFullList({
             filter: enrollmentsList.map(e => `inscripcion_id="${e.id}"`).join(' || '),
-            sort: '-created',
+            sort: '-created_at',
             $autoCancel: false
           });
           setTransactions(transactionsList);
@@ -52,7 +56,7 @@ const ParentDashboard = () => {
 
   const handlePayment = async (transaction) => {
     try {
-      const response = await apiServerClient.fetch('/stripe/create-checkout', {
+      const response = await fetch(`${API_BASE_URL}/stripe/create-checkout`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -88,7 +92,7 @@ const ParentDashboard = () => {
           <p className="page-description">Vea las inscripciones de sus hijos y gestione pagos</p>
         </div>
 
-        <div className="grid md:grid-cols-2 gap-6 mb-8">
+        <div className="grid md:grid-cols-3 gap-6 mb-8">
           <Card className="kpi-card">
             <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
               <CardTitle className="text-sm font-medium text-muted-foreground">Estudiantes Inscritos</CardTitle>
@@ -96,7 +100,7 @@ const ParentDashboard = () => {
                 <GraduationCap className="w-5 h-5 text-primary" />
               </div>
             </CardHeader>
-            <CardContent><div className="text-3xl font-bold">{enrollments.length}</div></CardContent>
+            <CardContent><div className="text-3xl font-bold">{students.length}</div></CardContent>
           </Card>
           <Card className="kpi-card">
             <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
@@ -106,6 +110,15 @@ const ParentDashboard = () => {
               </div>
             </CardHeader>
             <CardContent><div className="text-3xl font-bold">{pendingPayments.length}</div></CardContent>
+          </Card>
+          <Card className="kpi-card">
+            <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
+              <CardTitle className="text-sm font-medium text-muted-foreground">Inscripciones</CardTitle>
+              <div className="w-10 h-10 rounded-full bg-secondary/10 flex items-center justify-center">
+                <Users className="w-5 h-5 text-secondary" />
+              </div>
+            </CardHeader>
+            <CardContent><div className="text-3xl font-bold">{enrollments.length}</div></CardContent>
           </Card>
         </div>
 
@@ -153,7 +166,17 @@ const ParentDashboard = () => {
                         </div>
                         <div>
                           <p className="font-medium">{e.expand?.estudiante_id?.nombre}</p>
-                          <p className="text-sm text-muted-foreground">{e.expand?.seccion_id?.expand?.grado_id?.nombre}</p>
+                          <p className="text-sm text-muted-foreground">
+                            {e.expand?.seccion_id?.expand?.grado_id?.nombre || 'Curso'} - Seccion {e.expand?.seccion_id?.nombre || '-'}
+                          </p>
+                          <p className="text-xs text-muted-foreground flex items-center gap-1">
+                            <Building2 className="h-3 w-3" />
+                            {e.expand?.sucursal?.nombre || e.expand?.seccion_id?.sucursales?.nombre || 'Escuela no asignada'}
+                          </p>
+                          <p className="text-xs text-muted-foreground flex items-center gap-1">
+                            <Award className="h-3 w-3" />
+                            {e.expand?.beca_id ? `${e.expand.beca_id.nombre} (${e.expand.beca_id.porcentaje_descuento}%)` : 'Sin beca'}
+                          </p>
                         </div>
                       </div>
                       {getStatusBadge(e.estado)}

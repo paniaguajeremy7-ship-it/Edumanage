@@ -2,10 +2,12 @@
   "name": "edumanage",
   "private": true,
   "scripts": {
-    "dev": "concurrently --kill-others --raw \"npm run dev --prefix web\" \"npm run dev --prefix apps/api\"",
+    "dev": "concurrently --kill-others --raw \"npm run dev --prefix web\" \"node tools/run-python.mjs run.py\"",
     "build": "npm run build --prefix web",
-    "start": "npm run start --prefix apps/api",
-    "lint": "concurrently --raw \"npm run lint --prefix web\" \"npm run lint --prefix apps/api\""
+    "start": "concurrently --kill-others --raw \"npm run start --prefix web\" \"node tools/run-python.mjs run.py\"",
+    "lint": "concurrently --raw \"npm run lint --prefix web\" \"node tools/run-python.mjs -m compileall -q backend\"",
+    "setup:backend": "node tools/run-python.mjs -m pip install -r backend/requirements.txt",
+    "smoke": "node tools/smoke-all.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
@@ -13,5 +15,8 @@
   "workspaces": [
     "apps/*",
     "web"
-  ]
+  ],
+  "dependencies": {
+    "cors": "^2.8.6"
+  }
 }

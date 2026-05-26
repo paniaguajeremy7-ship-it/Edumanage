@@ -1,108 +1,171 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import PocketBase from 'pocketbase'; // Forzamos la ruta del módulo compilado directo
-
-const pb = new PocketBase('http://127.0.0.1:8090');
-pb.autoCancellation(false);
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import supabase, { hasSupabaseConfig } from '@/services/supabase/client.js';
+import RoleService from '@/services/security/roleService.js';
 
 const AuthContext = createContext(null);
 
 export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within AuthProvider');
-  }
-  return context;
+	const context = useContext(AuthContext);
+	if (!context) {
+		throw new Error('useAuth must be used within AuthProvider');
+	}
+	return context;
 };
 
-
 export const AuthProvider = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState(null);
-  const [userRole, setUserRole] = useState(null);
-  const [initialLoading, setInitialLoading] = useState(true);
+	const [session, setSession] = useState(null);
+	const [currentUser, setCurrentUser] = useState(null);
+	const [profile, setProfile] = useState(null);
+	const [userRole, setUserRole] = useState(null);
+	const [permissions, setPermissions] = useState([]);
+	const [initialLoading, setInitialLoading] = useState(true);
 
-  useEffect(() => {
-    // Check if user is already authenticated
-    if (pb.authStore.isValid && pb.authStore.model) {
-      setCurrentUser(pb.authStore.model);
-      setUserRole(pb.authStore.model.role);
-    }
-    setInitialLoading(false);
+	const hydrateUser = useCallback(async (authSession) => {
+		const user = authSession?.user || null;
+		setSession(authSession || null);
+		setCurrentUser(user);
 
-    // Listen for auth changes
-    const unsubscribe = pb.authStore.onChange((token, model) => {
-      setCurrentUser(model);
-      setUserRole(model?.role || null);
-    });
+		if (!user) {
+			setProfile(null);
+			setUserRole(null);
+			setPermissions([]);
+			return null;
+		}
 
-    return () => {
-      unsubscribe();
-    };
-  }, []);
+		const nextProfile = await RoleService.ensureProfile(user);
+		const nextPermissions = await RoleService.getUserPermissions(user.id);
+		setProfile(nextProfile);
+		setUserRole(RoleService.normalizeRole(nextProfile?.role_id || user.user_metadata?.role));
+		setPermissions(nextPermissions);
+		return nextProfile;
+	}, []);
 
-  const login = async (email, password) => {
-    try {
-      const authData = await pb.collection('users').authWithPassword(email, password, { $autoCancel: false });
-      setCurrentUser(authData.record);
-      setUserRole(authData.record.role);
-      return { success: true, user: authData.record };
-    } catch (error) {
-      console.error('Login error:', error);
-      throw new Error(error.message || 'Login failed');
-    }
-  };
+	useEffect(() => {
+		let mounted = true;
 
-  const signup = async (email, password, passwordConfirm, role, additionalData = {}) => {
-    try {
-      const userData = {
-        email,
-        password,
-        passwordConfirm,
-        role,
-        ...additionalData
-      };
-      
-      // 1. Crear el registro en PocketBase (¡AQUÍ SE LE QUITARON LOS //!)
-      await pb.collection('users').create(userData);
-      
-      // 2. Autenticar inmediatamente
-      const authData = await pb.collection('users').authWithPassword(email, password);
-      
-      // 3. Sincronizar estados locales de React
-      setCurrentUser(authData.record);
-      setUserRole(authData.record.role);
-      
-      return { success: true, user: authData.record };
-    } catch (error) {
-      console.error('Signup error:', error);
-      throw new Error(error.message || 'Signup failed');
-    }
-  };
+		const loadSession = async () => {
+			try {
+				const { data, error } = await supabase.auth.getSession();
+				if (error) throw error;
+				if (mounted) await hydrateUser(data.session);
+			} catch (error) {
+				console.error('Auth session error:', error);
+			} finally {
+				if (mounted) setInitialLoading(false);
+			}
+		};
 
-  const logout = () => {
-    pb.authStore.clear();
-    setCurrentUser(null);
-    setUserRole(null);
-  };
+		loadSession();
 
-  const value = {
-    currentUser,
-    userRole,
-    login,
-    logout,
-    signup,
-    isAuthenticated: pb.authStore.isValid
-  };
+		const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+			hydrateUser(nextSession).finally(() => setInitialLoading(false));
+		});
 
-  if (initialLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="w-16 h-16 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-muted-foreground">Loading...</p>
-        </div>
-      </div>
-    );
-  }
+		return () => {
+			mounted = false;
+			listener.subscription.unsubscribe();
+		};
+	}, [hydrateUser]);
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+	const login = async (email, password) => {
+		const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+		if (error) {
+			const message = error.message === 'Invalid login credentials'
+				? 'Correo o contrasena incorrectos. Si aun no tienes cuenta, registrate primero o usa Google.'
+				: error.message || 'No se pudo iniciar sesion';
+			throw new Error(message);
+		}
+		const nextProfile = await hydrateUser(data.session);
+		return { success: true, user: { ...data.user, role: nextProfile?.role_id } };
+	};
+
+	const loginWithGoogle = async (redirectPath = '/login') => {
+		const redirectTo = `${window.location.origin}${redirectPath}`;
+		const { data, error } = await supabase.auth.signInWithOAuth({
+			provider: 'google',
+			options: { redirectTo },
+		});
+		if (error) throw new Error(error.message || 'No se pudo iniciar con Google');
+		return data;
+	};
+
+	const signup = async (email, password, _passwordConfirm, role, additionalData = {}) => {
+		const requestedRole = RoleService.normalizeRole(role);
+		const normalizedRole = ['encargado', 'estudiante'].includes(requestedRole) ? requestedRole : 'encargado';
+		const metadata = {
+			role: normalizedRole,
+			name: additionalData.nombre || email,
+		};
+
+		if (additionalData.organizacion_id) metadata.organizacion_id = additionalData.organizacion_id;
+		if (additionalData.sucursal_id) metadata.sucursal_id = additionalData.sucursal_id;
+
+		const { data, error } = await supabase.auth.signUp({
+			email,
+			password,
+			options: {
+				emailRedirectTo: `${window.location.origin}/login`,
+				data: metadata,
+			},
+		});
+
+		if (error) {
+			const rawMessage = error.message || '';
+			const message = rawMessage.includes('already registered') || rawMessage.includes('already been registered')
+				? 'Ese correo ya esta registrado. Inicia sesion o usa otro correo.'
+				: rawMessage.includes('Database error saving new user')
+					? 'Supabase no pudo crear el perfil. Ejecuta las migraciones de roles/estudiantes y vuelve a intentar.'
+					: rawMessage.includes('Password')
+						? 'La contrasena no cumple los requisitos de seguridad.'
+						: rawMessage || 'No se pudo crear la cuenta.';
+			throw new Error(message);
+		}
+
+		if (data.session) {
+			const nextProfile = await RoleService.ensureProfile(data.user, {
+				...additionalData,
+				role: normalizedRole,
+			});
+			await hydrateUser(data.session);
+			return { success: true, user: { ...data.user, role: nextProfile?.role_id || normalizedRole } };
+		}
+
+		return { success: true, user: { ...data.user, role: normalizedRole }, needsEmailConfirmation: true };
+	};
+
+	const logout = async () => {
+		await supabase.auth.signOut();
+		setSession(null);
+		setCurrentUser(null);
+		setProfile(null);
+		setUserRole(null);
+		setPermissions([]);
+	};
+
+	const value = useMemo(() => ({
+		currentUser,
+		profile,
+		userRole,
+		permissions,
+		session,
+		login,
+		loginWithGoogle,
+		logout,
+		signup,
+		hasSupabaseConfig,
+		isAuthenticated: Boolean(session?.user),
+	}), [currentUser, profile, userRole, permissions, session]);
+
+	if (initialLoading) {
+		return (
+			<div className="flex items-center justify-center min-h-screen">
+				<div className="text-center">
+					<div className="w-16 h-16 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+					<p className="text-muted-foreground">Cargando sesion...</p>
+				</div>
+			</div>
+		);
+	}
+
+	return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

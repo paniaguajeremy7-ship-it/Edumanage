@@ -9,11 +9,20 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { GraduationCap, AlertCircle, Sparkles, Shield } from 'lucide-react';
 import { toast } from 'sonner';
+import TenantService from '@/services/security/tenantService.js';
+import RoleService from '@/services/security/roleService.js';
 
 const SignupPage = () => {
   const navigate = useNavigate();
   const { signup } = useAuth();
-  const [formData, setFormData] = useState({ email: '', password: '', passwordConfirm: '', role: 'padres' });
+  const [formData, setFormData] = useState({
+    email: '',
+    nombre: '',
+    codigoSucursal: '',
+    password: '',
+    passwordConfirm: '',
+    role: 'encargado'
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -36,16 +45,29 @@ const SignupPage = () => {
       return;
     }
 
+    if (!formData.codigoSucursal.trim()) {
+      setError('El codigo de sucursal es obligatorio para registrar la cuenta.');
+      return;
+    }
+
     setLoading(true);
 
     try {
-      const result = await signup(formData.email, formData.password, formData.passwordConfirm, formData.role);
-      toast.success('Cuenta creada exitosamente');
-      
-      if (result.user.role === 'admin') navigate('/admin/dashboard');
-      else if (result.user.role === 'staff') navigate('/staff/dashboard');
-      else if (result.user.role === 'padres') navigate('/padres/dashboard');
-      else navigate('/');
+      const validation = await TenantService.validateBranch({ codigo: formData.codigoSucursal.trim() });
+      if (!validation.valid) {
+        throw new Error('La sucursal indicada no existe o no está activa');
+      }
+      const branchData = {
+        organizacion_id: validation.branch.organizacion_id,
+        sucursal_id: validation.branch.id,
+      };
+
+      const result = await signup(formData.email, formData.password, formData.passwordConfirm, formData.role, {
+        nombre: formData.nombre,
+        ...branchData,
+      });
+      toast.success(result.needsEmailConfirmation ? 'Cuenta creada. Revisa tu correo para validar el acceso.' : 'Cuenta creada exitosamente');
+      navigate(RoleService.getHomeForRole(result.user.role));
     } catch (err) {
       setError(err.message || 'Falló el registro');
       toast.error('Falló el registro');
@@ -100,17 +122,45 @@ const SignupPage = () => {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="role">Soy un(a)...</Label>
+                <Label htmlFor="nombre">Nombre completo</Label>
+                <Input
+                  id="nombre"
+                  name="nombre"
+                  type="text"
+                  placeholder="Nombre y apellido"
+                  value={formData.nombre}
+                  onChange={handleChange}
+                  required
+                  className="h-12"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="role">Tipo de cuenta</Label>
                 <Select value={formData.role} onValueChange={handleRoleChange}>
                   <SelectTrigger className="h-12">
-                    <SelectValue placeholder="Seleccionar rol" />
+                    <SelectValue placeholder="Seleccionar tipo de cuenta" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="padres">Padre / Tutor</SelectItem>
-                    <SelectItem value="staff">Personal Escolar</SelectItem>
-                    <SelectItem value="admin">Administrador</SelectItem>
+                    <SelectItem value="encargado">Encargado / Padre</SelectItem>
+                    <SelectItem value="estudiante">Estudiante</SelectItem>
                   </SelectContent>
                 </Select>
+                <p className="text-xs text-muted-foreground">Encargados y estudiantes pueden registrarse. Directores y profesores se crean desde el panel administrativo.</p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="codigoSucursal">Código de sucursal</Label>
+                <Input
+                  id="codigoSucursal"
+                  name="codigoSucursal"
+                  type="text"
+                  placeholder="Ej. SEDE-001"
+                  value={formData.codigoSucursal}
+                  onChange={handleChange}
+                  required
+                  className="h-12"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-4">

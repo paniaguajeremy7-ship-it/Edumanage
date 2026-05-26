@@ -1,6 +1,15 @@
 node_modules/
 dist/
+venv/
+.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
 .env
+.env.local
+**/.env
+**/.env.local
+!**/.env.example
 *.log
 .DS_Store
 apps/pocketbase/pb_data/
